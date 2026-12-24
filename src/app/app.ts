@@ -10,6 +10,7 @@ import {
 
 // Change these to personalise the page
 const CALL_TIME = new Date('2026-12-31T23:58:00+02:00'); // Cairo time
+const NEW_YEAR_TIME = new Date('2027-01-01T00:00:00+02:00'); // Cairo time
 
 @Component({
   selector: 'app-root',
@@ -22,7 +23,7 @@ const CALL_TIME = new Date('2026-12-31T23:58:00+02:00'); // Cairo time
         <p>Let’s take a break from exams and the distance—video call at {{ when }}.</p>
         <p class="distance">243 km · 3 hr 33 min apart</p>
         <div class="buttons">
-          <button class="yes" (click)="accepted.set(true)">Yes, I’ll be there</button>
+          <button #yes class="yes" (click)="accepted.set(true)">Yes, I’ll be there</button>
           <button
             #no
             class="no"
@@ -41,12 +42,27 @@ const CALL_TIME = new Date('2026-12-31T23:58:00+02:00'); // Cairo time
           <p class="tease">{{ tease() }}</p>
         }
       } @else {
-        <h1>Konty fakry 2oly la kedaa bs</h1>
-        <p>{{ when }}. Send me a screenshot so I know you said yes.</p>
-        <p class="count" role="timer">{{ countdown() }}</p>
+        @if (newYearStarted()) {
+          <h1>Happy New Year, Habebty!</h1>
+          <p>You said yes! 2027 starts with us together.</p>
+          <p>And I’m right here with you.</p>
+        } @else if (callStarted()) {
+          <h1>It’s time. Call me!</h1>
+          <p class="call-started">Call started ❤️</p>
+          <p>Counting down to 2027 together:</p>
+          <p class="tiny-count" role="timer">{{ newYearCountdown() }}</p>
+        } @else {
+          <h1>El le3ba el helwa yet2al aaleha helwa maalsh</h1>
+          <p>{{ when }}.I’m waiting for your video showing your full reaction.</p>
+          <p class="count" role="timer">{{ countdown() }}</p>
+        }
         <button class="no" (click)="back()">Back</button>
       }
-      <audio #music [src]="tracks[activeTrack()].src" loop preload="metadata"></audio>
+      <audio
+        #music
+        (ended)="playNextTrack()"
+        preload="metadata"
+      ></audio>
       <div class="music-player">
         <img
           class="music-cover"
@@ -220,6 +236,17 @@ const CALL_TIME = new Date('2026-12-31T23:58:00+02:00'); // Cairo time
       font-weight: 800;
       font-variant-numeric: tabular-nums;
     }
+    .tiny-count {
+      margin-top: -0.5rem;
+      font-size: 1.1rem;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      animation: timer-pulse 1.8s ease-in-out infinite;
+    }
+    .call-started {
+      color: #ffb3c4;
+      font-weight: 800;
+    }
     .runner {
       position: fixed;
       right: 1rem;
@@ -271,6 +298,12 @@ const CALL_TIME = new Date('2026-12-31T23:58:00+02:00'); // Cairo time
     @keyframes run-down {
       to {
         top: 100vh;
+      }
+    }
+    @keyframes timer-pulse {
+      50% {
+        transform: scale(1.08);
+        color: #ffb3c4;
       }
     }
     @media (max-width: 600px) {
@@ -361,6 +394,7 @@ const CALL_TIME = new Date('2026-12-31T23:58:00+02:00'); // Cairo time
 })
 export class App implements OnDestroy {
   private noButton = viewChild<ElementRef<HTMLButtonElement>>('no');
+  private yesButton = viewChild<ElementRef<HTMLButtonElement>>('yes');
   private music = viewChild<ElementRef<HTMLAudioElement>>('music');
   readonly tracks = [
     { title: 'Baklem El Amar', src: '/baklem-el-amar.mp3', cover: '/music-cover.jpg' },
@@ -390,6 +424,23 @@ export class App implements OnDestroy {
 
   when = CALL_TIME.toLocaleString('en-GB', { dateStyle: 'long', timeStyle: 'short' });
   tease = computed(() => this.lines[this.messageIndex()]);
+  private readonly callPreview =
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('callPreview');
+  private readonly callPreviewStartedAt = Date.now();
+  callStarted = computed(() => this.now() >= CALL_TIME.getTime() || this.callPreview);
+  newYearStarted = computed(
+    () =>
+      (this.callPreview
+        ? this.now() - this.callPreviewStartedAt >= 120_000
+        : this.now() >= NEW_YEAR_TIME.getTime()) ||
+      (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('newYearPreview')),
+  );
+  newYearCountdown = computed(() => {
+    const seconds = this.callPreview
+      ? Math.max(0, 120 - Math.floor((this.now() - this.callPreviewStartedAt) / 1000))
+      : Math.max(0, Math.ceil((NEW_YEAR_TIME.getTime() - this.now()) / 1000));
+    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  });
   countdown = computed(() => {
     const s = Math.floor((CALL_TIME.getTime() - this.now()) / 1000);
     if (s <= 0) return 'It’s time. Call me!';
@@ -402,9 +453,28 @@ export class App implements OnDestroy {
   musicPlaying = signal(false);
 
   selectTrack(event: Event) {
-    this.music()?.nativeElement.pause();
+    const audio = this.music()?.nativeElement;
+    audio?.pause();
     this.musicPlaying.set(false);
-    this.activeTrack.set(Number((event.target as HTMLSelectElement).value));
+    const index = Number((event.target as HTMLSelectElement).value);
+    this.activeTrack.set(index);
+    this.loadTrack(index, audio);
+  }
+
+  async playNextTrack() {
+    const next = (this.activeTrack() + 1) % this.tracks.length;
+    this.activeTrack.set(next);
+
+    const audio = this.music()?.nativeElement;
+    if (!audio) return;
+
+    this.loadTrack(next, audio);
+    try {
+      await audio.play();
+      this.musicPlaying.set(true);
+    } catch {
+      this.musicPlaying.set(false);
+    }
   }
 
   async toggleMusic() {
@@ -412,6 +482,7 @@ export class App implements OnDestroy {
     if (!audio) return;
 
     if (audio.paused) {
+      this.loadTrack(this.activeTrack(), audio);
       try {
         await audio.play();
         this.musicPlaying.set(true);
@@ -421,6 +492,15 @@ export class App implements OnDestroy {
     } else {
       audio.pause();
       this.musicPlaying.set(false);
+    }
+  }
+
+  private loadTrack(index: number, audio?: HTMLAudioElement) {
+    if (!audio) return;
+    const src = this.tracks[index].src;
+    if (audio.getAttribute('src') !== src) {
+      audio.src = src;
+      audio.load();
     }
   }
 
@@ -442,6 +522,11 @@ export class App implements OnDestroy {
       this.run(e);
   }
 
+  @HostListener('window:resize')
+  resetNoPosition() {
+    this.pos.set(null);
+  }
+
   run(e: MouseEvent) {
     e.preventDefault();
     const now = Date.now();
@@ -450,16 +535,43 @@ export class App implements OnDestroy {
       this.lastMessageChange = now;
     }
     const el = this.noButton()!.nativeElement;
-    const maxX = window.innerWidth - el.offsetWidth - 16;
-    const maxY = window.innerHeight - el.offsetHeight - 16;
-    let x = 16,
-      y = 16;
+    const maxX = Math.max(16, window.innerWidth - el.offsetWidth - 16);
+    const maxY = Math.max(16, window.innerHeight - el.offsetHeight - 16);
+    const yesRect = this.yesButton()?.nativeElement.getBoundingClientRect();
+    const avoidsYes = (x: number, y: number) => {
+      if (!yesRect) return true;
+      const gap = 12;
+      return (
+        x + el.offsetWidth + gap <= yesRect.left ||
+        x >= yesRect.right + gap ||
+        y + el.offsetHeight + gap <= yesRect.top ||
+        y >= yesRect.bottom + gap
+      );
+    };
+    let x = 16;
+    let y = 16;
+    let found = false;
     for (let i = 0; i < 30; i++) {
       x = 16 + Math.random() * (maxX - 16);
       y = 16 + Math.random() * (maxY - 16);
-      if (Math.hypot(x - e.clientX, y - e.clientY) > 180) break;
+      if (avoidsYes(x, y) && Math.hypot(x - e.clientX, y - e.clientY) > 180) {
+        found = true;
+        break;
+      }
     }
-    this.pos.set({ x, y });
+    if (!found) {
+      for (let candidateY = 16; candidateY <= maxY && !found; candidateY += 12) {
+        for (let candidateX = 16; candidateX <= maxX; candidateX += 12) {
+          if (avoidsYes(candidateX, candidateY)) {
+            x = candidateX;
+            y = candidateY;
+            found = true;
+            break;
+          }
+        }
+      }
+    }
+    if (found) this.pos.set({ x, y });
     this.tries.update((n) => n + 1);
   }
 }
